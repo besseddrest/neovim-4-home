@@ -12,35 +12,35 @@ return {
 			desc = "Harpoon add",
 		},
 		{
-			"<leader>h1",
+			"<leader>hj",
 			function()
 				require("harpoon"):list():select(1)
 			end,
 			desc = "Harpoon 1",
 		},
 		{
-			"<leader>h2",
+			"<leader>hk",
 			function()
 				require("harpoon"):list():select(2)
 			end,
 			desc = "Harpoon 2",
 		},
 		{
-			"<leader>h3",
+			"<leader>hl",
 			function()
 				require("harpoon"):list():select(3)
 			end,
 			desc = "Harpoon 3",
 		},
 		{
-			"<leader>h4",
+			"<leader>h;",
 			function()
 				require("harpoon"):list():select(4)
 			end,
 			desc = "Harpoon 4",
 		},
 		{
-			"<leader>H",
+			"<leader>hh",
 			function()
 				local harpoon = require("harpoon")
 				harpoon.ui:toggle_quick_menu(harpoon:list())

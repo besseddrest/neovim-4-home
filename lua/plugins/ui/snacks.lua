@@ -325,7 +325,7 @@ return {
 			desc = "Lazygit Current File History",
 		},
 		{
-			"<leader>lg",
+			"<leader>g",
 			function()
 				Snacks.lazygit()
 			end,
