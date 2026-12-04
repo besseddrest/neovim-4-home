@@ -9,7 +9,7 @@ M.nvdash = {
 }
 
 M.base46 = {
-  theme = "rosepine",
+  theme = "poimandres",
   transparency = true,
   telescope = { style = "bordered" },
   -- base0F is #524f67 (same grey family as comments) — braces become unreadable in QML.

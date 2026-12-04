@@ -140,15 +140,39 @@ local markdownSettings = {
 -- A Quickshell config is self contained: the directory that holds shell.qml is
 -- the project root and everything under it (components/, utils/, ...) belongs to
 -- that config alone. Rooting at the shared git repo instead would index every
--- shell config in one workspace. qmldir/CMakeLists.txt cover real Qt projects.
+-- shell config in one workspace (caelestia Network.qml colliding with Quickshell
+-- Network). qmldir/CMakeLists.txt cover real Qt projects.
 local function qml_root(bufnr, on_dir)
 	local fname = vim.api.nvim_buf_get_name(bufnr)
 	local dir = vim.fs.dirname(vim.fs.normalize(fname))
-	on_dir(
-		vim.fs.root(dir, { "shell.qml", "qmldir", "CMakeLists.txt" })
-			or vim.fs.root(dir, { ".git" })
-			or dir
-	)
+
+	local shell_root = vim.fs.root(dir, { "shell.qml" })
+	if shell_root then
+		on_dir(shell_root)
+		return
+	end
+
+	local qt_root = vim.fs.root(dir, { "qmldir", "CMakeLists.txt" })
+	if qt_root then
+		on_dir(qt_root)
+		return
+	end
+
+	-- Multi-shell monorepos (e.g. ~/.config/quickshell with many */shell.qml):
+	-- do not use the shared .git root — that floods completion with foreign
+	-- workspace components and overwrites system type labels in the Go server.
+	local git_root = vim.fs.root(dir, { ".git" })
+	if git_root then
+		local shells = vim.fn.glob(git_root .. "/*/shell.qml", false, true)
+		if type(shells) == "table" and #shells > 1 then
+			on_dir(dir)
+			return
+		end
+		on_dir(git_root)
+		return
+	end
+
+	on_dir(dir)
 end
 
 -- Quickshell's QML plugins are statically linked into the quickshell binary, so

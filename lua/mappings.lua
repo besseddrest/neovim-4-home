@@ -136,7 +136,7 @@ map("n", "<leader>C", function()
 	close_mini_files()
 	Snacks.picker.files({ cwd = vim.fn.stdpath("config") })
 end, { desc = "Nvim Config" })
-map("n", "<leader>T", function()
+map("n", "tt", function()
 	local wins_before = {}
 	for _, w in ipairs(vim.api.nvim_list_wins()) do
 		if vim.api.nvim_win_get_config(w).relative ~= "" then

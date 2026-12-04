@@ -1,4 +1,4 @@
--- Extends NvChad's blink.cmp setup: QML Class expansion + module label.
+-- Extends NvChad's blink.cmp setup: QML type expand, singleton import, ranking.
 return {
 	"saghen/blink.cmp",
 	opts = function(_, opts)
@@ -18,27 +18,83 @@ return {
 			return qml.transform_items(ctx, items)
 		end
 
-		-- After accepting a QML Class item, insert a missing import at the top of the file.
-		opts.keymap = opts.keymap or {}
-		opts.keymap["<CR>"] = {
-			function(cmp)
-				local qml = require("configs.qml")
-				if not qml.is_qml_buf(0) or not cmp.is_visible() then
+		-- QML fuzzy: zero typos + live prefix sort. Do NOT force isIncomplete —
+		-- refetch-every-key raced and emptied the menu while the LSP was in flight.
+		opts.fuzzy = opts.fuzzy or {}
+		local prev_typos = opts.fuzzy.max_typos
+		opts.fuzzy.max_typos = function(keyword)
+			if vim.bo.filetype == "qml" or vim.bo.filetype == "qmljs" then
+				return 0
+			end
+			if type(prev_typos) == "function" then
+				return prev_typos(keyword)
+			end
+			if type(prev_typos) == "number" then
+				return prev_typos
+			end
+			return math.floor(#keyword / 4)
+		end
+		opts.fuzzy.sorts = {
+			-- Live prefix rank (re-read keyword each sort; transform may be stale).
+			function(a, b)
+				if vim.bo.filetype ~= "qml" and vim.bo.filetype ~= "qmljs" then
 					return
 				end
-				local item = cmp.get_selected_item()
-				if not item or item.kind ~= vim.lsp.protocol.CompletionItemKind.Class then
+				local line = vim.api.nvim_get_current_line()
+				local col = vim.api.nvim_win_get_cursor(0)[2]
+				local prefix = line:sub(1, col):match("([%w_]+)$") or ""
+				if prefix == "" then
 					return
 				end
-				return cmp.accept({
-					callback = function()
-						qml.ensure_import_on_accept(item)
-					end,
-				})
+				local function rank(label)
+					label = (label or ""):lower()
+					local p = prefix:lower()
+					if label == p then
+						return 4
+					end
+					if label:sub(1, #p) == p then
+						return 3
+					end
+					return 0
+				end
+				local ra, rb = rank(a.label), rank(b.label)
+				if ra == rb then
+					return
+				end
+				return ra > rb
 			end,
-			"accept",
-			"fallback",
+			"exact",
+			"score",
+			"sort_text",
 		}
+
+		-- More room after module excludes; default 200 buried Quickshell hits.
+		opts.completion = opts.completion or {}
+		opts.completion.list = opts.completion.list or {}
+		if (opts.completion.list.max_items or 200) < 400 then
+			opts.completion.list.max_items = 400
+		end
+
+		-- After accepting a QML type (Class or singleton Module), insert a missing import.
+		-- Bind every accept key (CR + C-y from the default preset).
+		opts.keymap = opts.keymap or {}
+		local function qml_accept(cmp)
+			local qml = require("configs.qml")
+			if not qml.is_qml_buf(0) or not cmp.is_visible() then
+				return
+			end
+			local item = cmp.get_selected_item()
+			if not item or not qml.should_import_on_accept(item, vim.api.nvim_get_current_line()) then
+				return
+			end
+			return cmp.accept({
+				callback = function()
+					qml.ensure_import_on_accept(item)
+				end,
+			})
+		end
+		opts.keymap["<CR>"] = { qml_accept, "accept", "fallback" }
+		opts.keymap["<C-y>"] = { qml_accept, "select_and_accept", "fallback" }
 
 		-- Menu layout: kind chip | label + module desc | muted kind name.
 		opts.completion = opts.completion or {}
@@ -81,7 +137,8 @@ return {
 		}
 
 		draw.components.label_description = {
-			width = { max = 30 },
+			-- Quickshell.Services.Pipewire needs more than 30 cols.
+			width = { max = 40 },
 			text = function(ctx)
 				return ctx.label_description
 			end,

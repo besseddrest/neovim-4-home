@@ -1,18 +1,97 @@
 -- QML / Quickshell completion only (never runs for other filetypes).
 -- Class items expand to Type { … } with required-property stubs.
+-- Module-kind singletons (Pipewire, Networking) get import only — no body.
 -- Missing imports are inserted at the top of the file after accept (not via
 -- additionalTextEdits — those were landing at EOF and duplicating on resolve).
 
 local M = {}
 
-local Class = vim.lsp.protocol.CompletionItemKind.Class
+local Kind = vim.lsp.protocol.CompletionItemKind
+local Class = Kind.Class
+local Module = Kind.Module
+local Enum = Kind.Enum
+local EnumMember = Kind.EnumMember
+local Property = Kind.Property
+local Field = Kind.Field
+local Method = Kind.Method
+local Function = Kind.Function
+local Keyword = Kind.Keyword
+local Value = Kind.Value
+local Constant = Kind.Constant
+local Color = Kind.Color
 local Snippet = vim.lsp.protocol.InsertTextFormat.Snippet
+local SnippetKind = Kind.Snippet
+
+--- Completion contexts (mirrors the Go qml-language-server line heuristics).
+M.CTX_IMPORT = "import"
+M.CTX_MEMBER = "member" -- after `.`
+M.CTX_VALUE = "value" -- after `:` (binding value / enum expected)
+M.CTX_TYPE = "type" -- type name position
+M.CTX_BODY = "body" -- object body / default
 
 --- True only for QML buffers. All public entry points gate on this.
 function M.is_qml_buf(bufnr)
 	bufnr = bufnr or 0
 	local ft = vim.bo[bufnr].filetype
 	return ft == "qml" or ft == "qmljs"
+end
+
+--- Normalize kind to the LSP numeric id (blink may pass a name string).
+function M.kind_of(item)
+	if not item then
+		return nil
+	end
+	local kind = item.kind
+	if type(kind) == "number" then
+		return kind
+	end
+	if type(kind) == "string" then
+		return vim.lsp.protocol.CompletionItemKind[kind]
+			or ({ Class = Class, Module = Module })[kind]
+	end
+	return nil
+end
+
+function M.is_class_kind(item)
+	return M.kind_of(item) == Class
+end
+
+function M.is_module_kind(item)
+	return M.kind_of(item) == Module
+end
+
+--- Class (creatable) or Module (Quickshell singleton). Full module-path labels
+--- like "Quickshell.Services.Pipewire" are modules-for-import, not types.
+function M.is_type_item(item)
+	if not item then
+		return false
+	end
+	local kind = M.kind_of(item)
+	if kind ~= Class and kind ~= Module then
+		return false
+	end
+	local label = item.label or ""
+	-- Dotted labels are import module names, not instantiable / singleton types.
+	if label:find(".", 1, true) then
+		return false
+	end
+	return true
+end
+
+--- Typed prefix vs label: prefer startswith, allow mid-label from 3 chars.
+function M.label_matches_prefix(label, prefix)
+	if not prefix or prefix == "" then
+		return true
+	end
+	label = (label or ""):lower()
+	prefix = prefix:lower()
+	if label:sub(1, #prefix) == prefix then
+		return true
+	end
+	if #prefix >= 3 and label:find(prefix, 1, true) then
+		return true
+	end
+	return false
 end
 
 local defaults = {
@@ -242,8 +321,45 @@ function M.parse_detail(detail)
 	return nil, nil
 end
 
+--- Resolve module / workspace path from a completion item (stashed or detail).
+function M.item_import_target(item)
+	if not item then
+		return nil, nil
+	end
+	local module, rel = item._qml_module, item._qml_rel
+	if module or rel then
+		return module, rel
+	end
+	module, rel = M.parse_detail(item.detail)
+	if module or rel then
+		return module, rel
+	end
+	-- Fallback: transform stashes the module path in the menu description.
+	local desc = item.labelDetails and item.labelDetails.description
+	if desc and desc:match("^[%w%.]+$") and desc:find(".", 1, true) then
+		return desc, nil
+	end
+	return nil, nil
+end
+
+--- True when accept should insert a missing import for this item.
+function M.should_import_on_accept(item, line_before)
+	if not M.is_type_item(item) then
+		return false
+	end
+	-- Already writing an import line — LSP inserts the module name in place.
+	if line_before and line_before:match("^%s*import%s") then
+		return false
+	end
+	local module, rel = M.item_import_target(item)
+	return module ~= nil or rel ~= nil
+end
+
 --- Don't expand when the type name is used as a type annotation.
 function M.should_expand_class(line_before)
+	if line_before:match("^%s*import%s") then
+		return false
+	end
 	if line_before:match(":%s*[%w_]*$") then
 		return false
 	end
@@ -254,6 +370,217 @@ function M.should_expand_class(line_before)
 		return false
 	end
 	return true
+end
+
+--- Keyword immediately before the cursor (typed prefix for ranking).
+--- cursor[2] is 0-indexed byte col (= length of text before cursor for ASCII).
+function M.typed_prefix(ctx)
+	local line = ctx.line or ""
+	local before = line:sub(1, ctx.cursor[2] or 0)
+	return before:match("([%w_]+)$") or ""
+end
+
+--- Detect what the cursor position expects (import / member / value / type / body).
+--- Value context is where enums and constants should rank first.
+function M.completion_context(line, col)
+	line = line or ""
+	if col > #line then
+		col = #line
+	end
+	local before = line:sub(1, col)
+	local trimmed = before:match("^%s*(.*)$") or before
+
+	if trimmed:match("^import%s") or trimmed == "import" then
+		return M.CTX_IMPORT
+	end
+
+	-- Last non-space before cursor decides member vs value.
+	for i = #before, 1, -1 do
+		local c = before:sub(i, i)
+		if c ~= " " and c ~= "\t" then
+			if c == "." then
+				return M.CTX_MEMBER
+			end
+			if c == ":" then
+				return M.CTX_VALUE
+			end
+			break
+		end
+	end
+
+	if trimmed == "" then
+		return M.CTX_BODY
+	end
+
+	-- Leading uppercase token → type name (Rectangle, Pipewire, …).
+	local token = trimmed:match("^([%w_%.]+)$") or trimmed:match("([%w_]+)$")
+	if token and token:match("^%u") then
+		return M.CTX_TYPE
+	end
+
+	return M.CTX_BODY
+end
+
+--- Kind boost for the current context. Positive = prefer, negative = demote.
+function M.kind_context_boost(kind, context)
+	if not kind then
+		return 0
+	end
+	if context == M.CTX_VALUE then
+		-- Binding value: enums and constants first, types last.
+		if kind == Enum or kind == EnumMember then
+			return 25
+		end
+		if kind == Value or kind == Constant or kind == Color then
+			return 18
+		end
+		if kind == Keyword then
+			return 8 -- true/false/null-ish
+		end
+		if kind == Class or kind == Module then
+			return -8
+		end
+		return 0
+	end
+	if context == M.CTX_TYPE then
+		if kind == Class or kind == Module then
+			return 20
+		end
+		if kind == Enum then
+			return 6 -- enum type name as annotation sometimes
+		end
+		if kind == Property or kind == Field or kind == EnumMember then
+			return -10
+		end
+		return 0
+	end
+	if context == M.CTX_MEMBER then
+		if kind == Property or kind == Field or kind == Method or kind == Function then
+			return 18
+		end
+		if kind == EnumMember then
+			return 22 -- SomeEnum.Value
+		end
+		if kind == Class or kind == Module then
+			return -6
+		end
+		return 0
+	end
+	if context == M.CTX_IMPORT then
+		if kind == Module then
+			return 20
+		end
+		if kind == Class or kind == Enum then
+			return -12
+		end
+		return 0
+	end
+	-- body / default: child types and properties both valid
+	if kind == Class or kind == Module then
+		return 8
+	end
+	if kind == Property or kind == Field or kind == Keyword then
+		return 6
+	end
+	if kind == SnippetKind then
+		return 4
+	end
+	if kind == Enum or kind == EnumMember then
+		return 2
+	end
+	return 0
+end
+
+--- Live sort key for kind-vs-context (used from blink fuzzy.sorts).
+function M.kind_context_rank(item, context)
+	return M.kind_context_boost(M.kind_of(item), context)
+end
+
+local function project_root(bufnr)
+	for _, client in ipairs(vim.lsp.get_clients({ bufnr = bufnr })) do
+		if client.root_dir and client.root_dir ~= "" then
+			return client.root_dir
+		end
+	end
+	return vim.fn.getcwd()
+end
+
+--- Demote workspace hits from a sibling shell when LSP root is a multi-shell tree.
+local function foreign_workspace_penalty(bufnr, rel)
+	if not rel or rel == "" then
+		return 0
+	end
+	local first = rel:match("^([^/]+)")
+	if not first or first == "." or first == "components" or first == "modules" then
+		return 0
+	end
+	local root = project_root(bufnr)
+	if not root or root == "" then
+		return 0
+	end
+	-- rel is "caelestia-shell/..." while root is the monorepo that holds many shells.
+	local sibling_shell = root .. "/" .. first .. "/shell.qml"
+	if vim.fn.filereadable(sibling_shell) == 0 then
+		return 0
+	end
+	local buf = vim.api.nvim_buf_get_name(bufnr)
+	if buf:find("/" .. first .. "/", 1, true) then
+		return 0
+	end
+	return -18
+end
+
+--- Boost by cursor context (enum-in-value, class-in-type, …), prefix match,
+--- and Quickshell module. Sets sortText for blink's secondary sort.
+--- @param context string|nil from M.completion_context; computed if nil
+function M.score_item(ctx, item, module, rel, context)
+	local offset = item.score_offset or 0
+	local prefix = M.typed_prefix(ctx):lower()
+	local label = (item.label or ""):lower()
+	context = context or M.completion_context(ctx.line, ctx.cursor[2])
+	-- sortText tiers: 0 exact, 1 prefix, 2 contains, 3 context-fit, 4 Quickshell, 5 rest, 6 foreign
+	local tier = "5"
+
+	local kind_boost = M.kind_context_boost(M.kind_of(item), context)
+	offset = offset + kind_boost
+	if kind_boost >= 15 then
+		tier = "3"
+	end
+
+	if module then
+		if module:match("^Quickshell") then
+			offset = offset + 15
+			if tier > "4" then
+				tier = "4"
+			end
+		elseif module:match("^Qt") then
+			offset = offset + 4
+		end
+	end
+	if rel then
+		offset = offset - 2 + foreign_workspace_penalty(ctx.bufnr, rel)
+		tier = "6"
+	end
+	if prefix ~= "" then
+		if label == prefix then
+			offset = offset + 40
+			tier = "0"
+		elseif #prefix >= 2 and label:sub(1, #prefix) == prefix then
+			offset = offset + 30
+			tier = "1"
+		elseif #prefix >= 3 and label:find(prefix, 1, true) then
+			offset = offset + 12
+			tier = "2"
+		end
+	end
+	-- Prefer creatable Class slightly over Module singleton when scores tie.
+	if M.is_class_kind(item) and module then
+		offset = offset + 1
+	end
+	item.score_offset = offset
+	item.filterText = item.label
+	item.sortText = tier .. (item.label or "")
+	item._qml_context = context
 end
 
 --- True when a `{` body already follows the completion point (same line or next).
@@ -276,15 +603,6 @@ function M.already_has_body(ctx)
 		end
 	end
 	return false
-end
-
-local function project_root(bufnr)
-	for _, client in ipairs(vim.lsp.get_clients({ bufnr = bufnr })) do
-		if client.root_dir and client.root_dir ~= "" then
-			return client.root_dir
-		end
-	end
-	return vim.fn.getcwd()
 end
 
 --- Parse `required property <type> <name>` from a workspace component file.
@@ -412,8 +730,15 @@ local function dedupe(items)
 		if not prev then
 			best[key] = item
 			order[#order + 1] = key
-		elseif #(item.detail or "") > #(prev.detail or "") then
-			best[key] = item
+		else
+			-- Prefer system module detail over workspace when labels collide.
+			local _, prev_rel = M.parse_detail(prev.detail)
+			local new_mod, new_rel = M.parse_detail(item.detail)
+			if prev_rel and new_mod and not new_rel then
+				best[key] = item
+			elseif #(item.detail or "") > #(prev.detail or "") and not (new_rel and not prev_rel) then
+				best[key] = item
+			end
 		end
 	end
 	local out = {}
@@ -423,8 +748,78 @@ local function dedupe(items)
 	return out
 end
 
---- blink.cmp transform_items: QML Class → snippet body + label description.
---- Import is deferred to accept (see ensure_import_on_accept).
+-- Kits that flood CMP and are unused in normal Quickshell work.
+-- "QtQuick3D and down" from /usr/lib/qt6/qml + other heavy noise.
+-- Override: vim.g.qml_cmp_exclude_modules = { "^QtQuick3D" } or false to disable.
+local default_exclude_modules = {
+	"^QtQuick3D",
+	"^QtGraphs",
+	"^QtWebEngine",
+	"^QtWebChannel",
+	"^QtTextToSpeech",
+	"^QtPositioning",
+	"^QtTest",
+	"^Qt5Compat",
+	"^Qt%.labs",
+	"^QmlTime",
+	"^QMLTermWidget",
+	"^SddmComponents",
+	"^SSO",
+	"^org%.kde",
+}
+
+function M.exclude_module_patterns()
+	local g = vim.g.qml_cmp_exclude_modules
+	if g == false then
+		return {}
+	end
+	if type(g) == "table" then
+		return g
+	end
+	return default_exclude_modules
+end
+
+--- True when this module (or import label) should be dropped from CMP.
+function M.module_excluded(module)
+	if not module or module == "" then
+		return false
+	end
+	for _, pat in ipairs(M.exclude_module_patterns()) do
+		if module:match(pat) then
+			return true
+		end
+	end
+	return false
+end
+
+--- Resolve a module string from an item for exclusion checks.
+function M.item_module(item)
+	if not item then
+		return nil
+	end
+	if item._qml_module then
+		return item._qml_module
+	end
+	local module = select(1, M.parse_detail(item.detail))
+	if module then
+		return module
+	end
+	local desc = item.labelDetails and item.labelDetails.description
+	if desc and desc:match("^[%w%.]+$") then
+		return desc
+	end
+	-- Import completions often use the full module path as the label.
+	local label = item.label or ""
+	if label:find(".", 1, true) and label:match("^[%w%.]+$") then
+		return label
+	end
+	return nil
+end
+
+--- blink.cmp transform_items: type items get module labels + ranking.
+--- Class (non-singleton) may expand to a body snippet. Import on accept.
+--- No hard prefix drop: blink reuses the list while typing; drop+typos=0
+--- emptied the menu at "Pipew". Ranking is score_offset + live fuzzy sorts.
 function M.transform_items(ctx, items)
 	if not M.is_qml_buf(ctx.bufnr) then
 		return items
@@ -433,25 +828,42 @@ function M.transform_items(ctx, items)
 		return dedupe(items)
 	end
 
-	local expand = M.should_expand_class(ctx.line:sub(1, ctx.cursor[2]))
-		and not M.already_has_body(ctx)
+	local col = ctx.cursor[2] or 0
+	local line_before = ctx.line:sub(1, col)
+	local expand = M.should_expand_class(line_before) and not M.already_has_body(ctx)
+	local context = M.completion_context(ctx.line, col)
 	items = dedupe(items)
 
+	local out = {}
+	local kept_pw = false
 	for _, item in ipairs(items) do
-		if item.kind == Class then
+		-- Drop QtQuick3D / Graphs / WebEngine / kde / … before other filters.
+		if M.module_excluded(M.item_module(item)) then
+			goto continue
+		end
+
+		if M.is_type_item(item) then
 			local module, rel = M.parse_detail(item.detail)
+			if M.module_excluded(module) then
+				goto continue
+			end
 			item.labelDetails = item.labelDetails or {}
 			if module then
 				item.labelDetails.description = module
 			elseif rel then
-				item.labelDetails.description = "workspace"
+				-- Show leaf path so foreign shells are obvious in the menu.
+				item.labelDetails.description = rel:match("([^/]+/[^/]+)$") or "workspace"
 			end
 
 			-- Stash for accept-time import. Custom field; blink ignores unknown keys.
 			item._qml_module = module
 			item._qml_rel = rel
 
-			if expand then
+			M.score_item(ctx, item, module, rel, context)
+
+			-- Body expand only for creatable Class. Singletons are Module kind
+			-- and are referenced as Pipewire.nodes, not Pipewire { }.
+			if expand and M.is_class_kind(item) and context ~= M.CTX_VALUE then
 				-- Only set snippet once so resolve/re-transform doesn't stack.
 				if item.insertTextFormat ~= Snippet then
 					local props = M.props_for_class(ctx.bufnr, item.label, module, rel)
@@ -461,19 +873,52 @@ function M.transform_items(ctx, items)
 					-- Never use additionalTextEdits for imports.
 					item.additionalTextEdits = nil
 				end
+			elseif M.is_module_kind(item) then
+				-- Strip any mistaken body/import edits from the server.
+				item.additionalTextEdits = nil
 			end
+
+			if item.label == "Pipewire" then
+				kept_pw = true
+			end
+			out[#out + 1] = item
+		else
+			-- Enums, properties, keywords: still get context + prefix scoring.
+			local module = select(1, M.parse_detail(item.detail))
+			if M.module_excluded(module) then
+				goto continue
+			end
+			M.score_item(ctx, item, module, nil, context)
+			out[#out + 1] = item
+		end
+		::continue::
+	end
+
+	if vim.g.qml_cmp_debug then
+		local prefix = M.typed_prefix(ctx)
+		local f = io.open("/tmp/opencode/qml-cmp.log", "a")
+		if f then
+			f:write(
+				string.format(
+					"%s prefix=%q in=%d out=%d ctx=%s pipewire=%s\n",
+					os.date("%H:%M:%S"),
+					prefix,
+					#items,
+					#out,
+					context,
+					tostring(kept_pw)
+				)
+			)
+			f:close()
 		end
 	end
 
-	return items
+	return out
 end
 
 --- Call from blink accept path: after the item is inserted, add a missing import.
 --- Does not touch pragmas — Bound vs Singleton is a file-level choice, not inferred.
 function M.ensure_import_on_accept(item)
-	if not item or item.kind ~= Class then
-		return
-	end
 	if vim.g.qml_expand_on_accept == false then
 		return
 	end
@@ -481,9 +926,17 @@ function M.ensure_import_on_accept(item)
 	if not M.is_qml_buf(bufnr) then
 		return
 	end
-	local module, rel = item._qml_module, item._qml_rel
+	if not M.is_type_item(item) then
+		return
+	end
+	local row = vim.api.nvim_win_get_cursor(0)[1]
+	local line = vim.api.nvim_buf_get_lines(bufnr, row - 1, row, false)[1] or ""
+	if line:match("^%s*import%s") then
+		return
+	end
+	local module, rel = M.item_import_target(item)
 	if not module and not rel then
-		module, rel = M.parse_detail(item.detail)
+		return
 	end
 	-- Defer so snippet expansion finishes first.
 	vim.schedule(function()
