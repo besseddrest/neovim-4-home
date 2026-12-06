@@ -1,38 +1,66 @@
+local function claim_trouble()
+	local slot = require("side_slot")
+	slot.register("trouble", function()
+		pcall(function()
+			require("trouble").close()
+		end)
+	end)
+	slot.claim("trouble")
+end
+
 return {
 	"folke/trouble.nvim",
 	opts = {
 		-- win = { type = "split", position = "right" },
-	}, -- for default options, refer to the configuration section for custom setup.
+	},
 	cmd = "Trouble",
 	keys = {
 		{
 			"<leader>tr",
-			"<cmd>Trouble diagnostics toggle<cr>",
+			function()
+				claim_trouble()
+				vim.cmd("Trouble diagnostics toggle")
+			end,
 			desc = "Diagnostics (Trouble)",
 		},
 		{
 			"<leader>tR",
-			"<cmd>Trouble diagnostics toggle filter.buf=0<cr>",
+			function()
+				claim_trouble()
+				vim.cmd("Trouble diagnostics toggle filter.buf=0")
+			end,
 			desc = "Buffer Diagnostics (Trouble)",
 		},
 		{
 			"<leader>ts",
-			"<cmd>Trouble symbols toggle focus=false<cr>",
+			function()
+				claim_trouble()
+				vim.cmd("Trouble symbols toggle focus=false")
+			end,
 			desc = "Symbols (Trouble)",
 		},
 		{
 			"<leader>td",
-			"<cmd>Trouble lsp toggle focus=false win.position=right<cr>",
+			function()
+				claim_trouble()
+				vim.cmd("Trouble lsp toggle focus=false win.position=right")
+			end,
 			desc = "LSP Definitions / references / ... (Trouble)",
 		},
 		{
 			"<leader>tl",
-			"<cmd>Trouble loclist toggle<cr>",
+			function()
+				claim_trouble()
+				vim.cmd("Trouble loclist toggle")
+			end,
 			desc = "Location List (Trouble)",
 		},
 		{
 			"<leader>tq",
-			"<cmd>Trouble qflist toggle<cr>",
+			function()
+				claim_trouble()
+				vim.cmd("Trouble qflist toggle")
+			end,
 			desc = "Quickfix List (Trouble)",
 		},
 	},

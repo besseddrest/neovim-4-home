@@ -97,6 +97,38 @@ vim.api.nvim_create_autocmd("User", {
 	callback = paint_cursorline,
 })
 
+-- Opencode panel bg — transparency zeros Normal. The plugin maps Normal to
+-- OpencodeBackground, then winbar remaps it to undefined OpencodeNormal.
+local function paint_opencode_bg()
+	local bg = "#222633"
+	local ok, base46 = pcall(require, "base46")
+	if ok then
+		local c = base46.get_theme_tb("base_30")
+		if c and c.black2 then
+			bg = c.black2
+		end
+	end
+	vim.api.nvim_set_hl(0, "OpencodeBackground", { bg = bg })
+	vim.api.nvim_set_hl(0, "OpencodeNormal", { bg = bg })
+end
+
+vim.api.nvim_create_autocmd({ "ColorScheme", "VimEnter" }, {
+	desc = "Paint opencode panel background.",
+	group = augroup("OpencodeBgFill", { clear = true }),
+	callback = paint_opencode_bg,
+})
+vim.api.nvim_create_autocmd("User", {
+	pattern = "NvThemeReload",
+	group = "OpencodeBgFill",
+	callback = paint_opencode_bg,
+})
+vim.api.nvim_create_autocmd("FileType", {
+	pattern = { "opencode", "opencode_output" },
+	desc = "Repaint opencode panel bg when the panel opens.",
+	group = "OpencodeBgFill",
+	callback = paint_opencode_bg,
+})
+
 -- Inline messages come from tiny-inline-diagnostic (wrap + hanging indent).
 -- Keep native VT off so they don't double up.
 vim.diagnostic.config({

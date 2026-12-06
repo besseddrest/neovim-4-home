@@ -69,6 +69,8 @@ return {
 		ui = {
 			position = "right",
 			window_width = 0.4,
+			-- Winbar remaps Normal→OpencodeNormal; cover both + inactive + empty lines.
+			window_highlight = "Normal:OpencodeBackground,NormalNC:OpencodeBackground,EndOfBuffer:OpencodeBackground,FloatBorder:OpencodeBorder",
 			input = {
 				text = { wrap = true },
 			},
@@ -99,5 +101,29 @@ return {
 	config = function(_, opts)
 		require("opencode").setup(opts)
 		vim.o.autoread = true
+		-- Setup runs after VimEnter; force panel bg once the plugin defines its groups.
+		local bg = "#222633"
+		local ok, base46 = pcall(require, "base46")
+		if ok then
+			local c = base46.get_theme_tb("base_30")
+			if c and c.black2 then
+				bg = c.black2
+			end
+		end
+		vim.api.nvim_set_hl(0, "OpencodeBackground", { bg = bg })
+		vim.api.nvim_set_hl(0, "OpencodeNormal", { bg = bg })
+		-- Exclusive right side: dismiss QML docs / other sides when opencode opens.
+		local slot = require("side_slot")
+		slot.register("opencode", function()
+			pcall(function()
+				require("opencode.api").close()
+			end)
+		end)
+		vim.api.nvim_create_autocmd("FileType", {
+			pattern = { "opencode", "opencode_output" },
+			callback = function()
+				slot.claim("opencode")
+			end,
+		})
 	end,
 }

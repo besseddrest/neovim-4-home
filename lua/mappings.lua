@@ -9,15 +9,27 @@ map("i", "jk", "<ESC>", { desc = "Escape from current motion" })
 vim.cmd("cabbrev Q q")
 vim.cmd("cabbrev Qa qa")
 
--- Basic motions, but followed by `zz` to keep cursor centered
-map("n", "}", "}zz", { desc = "Jump Down Blank Line" })
-map("n", "{", "{zz", { desc = "Jump Up Blank Line" })
-map("n", "<Up>", "<Up>zz", { desc = "Navigate Up" })
-map("n", "<Down>", "<Down>zz", { desc = "Navigate Down" })
-map("n", "k", "kzz", { desc = "Navigate Up" })
-map("n", "j", "jzz", { desc = "Navigate Down" })
-map("n", "<C-u>", "<C-u>zz", { desc = "Jump Up" })
-map("n", "<C-d>", "<C-d>zz", { desc = "Jump Down" })
+-- Keep cursor centered in normal windows only (skip floats / hover tooltips).
+local function move_zz(keys)
+	return function()
+		local count = vim.v.count1
+		local float = vim.api.nvim_win_get_config(0).relative ~= ""
+		local seq = tostring(count) .. keys
+		if not float then
+			seq = seq .. "zz"
+		end
+		-- "n" = do not remap (avoids recursion on j/k).
+		vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(seq, true, false, true), "n", false)
+	end
+end
+map("n", "}", move_zz("}"), { desc = "Jump Down Blank Line" })
+map("n", "{", move_zz("{"), { desc = "Jump Up Blank Line" })
+map("n", "<Up>", move_zz("<Up>"), { desc = "Navigate Up" })
+map("n", "<Down>", move_zz("<Down>"), { desc = "Navigate Down" })
+map("n", "k", move_zz("k"), { desc = "Navigate Up" })
+map("n", "j", move_zz("j"), { desc = "Navigate Down" })
+map("n", "<C-u>", move_zz("<C-u>"), { desc = "Jump Up" })
+map("n", "<C-d>", move_zz("<C-d>"), { desc = "Jump Down" })
 
 -- (n)o (h)ighlight
 map("n", "<leader>nh", "<CMD>noh<CR>", { desc = "Hide Search Matches" })
@@ -37,17 +49,35 @@ map("n", "<leader>od", function()
 end, { desc = "Opens Diagostic messages in a floated tooltip" })
 
 -- gd is buffer-local on LspAttach (see configs/lspconfig.lua) so it wins over NvChad.
+-- K (Shift+k): QML docs side toggle + focus; other ft: stock LSP hover.
 map("n", "K", function()
 	if vim.bo.filetype == "qml" then
-		require("qml_docs").hover()
+		require("qml_docs").toggle()
 		return
 	end
-	vim.lsp.buf.hover({ max_width = math.floor(vim.o.columns * 0.5) })
-end, { desc = "LSP Hover" })
+	vim.lsp.buf.hover({
+		border = "rounded",
+		max_width = math.floor(vim.o.columns * 0.5),
+	})
+end, { desc = "LSP Hover / QML docs toggle" })
+-- Esc dismisses QML docs (side or float) when open; else clears search.
+map("n", "<Esc>", function()
+	local ok, docs = pcall(require, "qml_docs")
+	if ok and docs.is_open and docs.is_open() then
+		docs.dismiss()
+		return ""
+	end
+	vim.cmd.nohlsearch()
+	return "<Esc>"
+end, { expr = true, silent = true, desc = "Dismiss docs / clear search" })
 -- QML local docs layout: card (LSP-like) <-> raw markdown
 map("n", "<leader>kq", function()
 	require("qml_docs").toggle_style()
 end, { desc = "QML docs style card/raw" })
+-- QML docs view: float tooltip <-> right side drawer
+map("n", "<leader>kv", function()
+	require("qml_docs").toggle_view()
+end, { desc = "QML docs view float/side" })
 map("n", "gr", function()
 	Snacks.picker.lsp_references({ unique_lines = true })
 end, { desc = "LSP References" })

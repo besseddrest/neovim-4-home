@@ -14,6 +14,16 @@ return {
 					},
 				},
 			},
+			-- Ghostty colors are bare RRGGBB or #RRGGBB (and optional alpha).
+			ghostty = {
+				parsers = {
+					hex = {
+						rrggbb = true,
+						rrggbbaa = true,
+						hash_aarrggbb = false,
+					},
+				},
+			},
 			qml = {
 				parsers = {
 					hex = {

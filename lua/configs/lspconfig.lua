@@ -15,6 +15,7 @@ local servers = {
 	"somesass_ls",
 	"sqlls",
 	"lua_ls",
+	"ghostty",
 }
 
 local htmlSettings = {
@@ -369,6 +370,23 @@ local sqlSettings = {
 	root_markers = { ".git", "package.json" },
 }
 
+-- Ghostty config is key = value with no extension. Path globs set ft=ghostty.
+-- Pin dev-build binary: Mason v0.1.0 exits on Ghostty 1.4 (+list-actions --docs).
+local ghosttySettings = {
+	cmd = { vim.fn.expand("~/.local/bin/ghostty-ls") },
+	filetypes = { "ghostty" },
+	root_markers = { "config", "config.ghostty" },
+}
+
+vim.filetype.add({
+	extension = { ghostty = "ghostty" },
+	pattern = {
+		[".*/ghostty/config.*"] = "ghostty",
+		[".*/ghostty/themes/.*"] = "ghostty",
+		[".*/com%.mitchellh%.ghostty/config.*"] = "ghostty",
+	},
+})
+
 vim.lsp.config("html", htmlSettings)
 vim.lsp.config("cssls", cssSettings)
 vim.lsp.config("ts_ls", tsSettings)
@@ -383,6 +401,7 @@ vim.lsp.config("lua_ls", luaSettings)
 vim.lsp.config("bashls", bashSettings)
 vim.lsp.config("somesass_ls", somesassSettings)
 vim.lsp.config("sqlls", sqlSettings)
+vim.lsp.config("ghostty", ghosttySettings)
 vim.lsp.enable(servers)
 
 vim.api.nvim_create_autocmd("LspAttach", {

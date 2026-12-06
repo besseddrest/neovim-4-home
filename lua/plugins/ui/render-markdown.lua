@@ -1,12 +1,27 @@
 return {
 	"MeanderingProgrammer/render-markdown.nvim",
-	-- dependencies = { "nvim-treesitter/nvim-treesitter", "echasnovski/mini.nvim" }, -- if you use the mini.nvim suite
-	-- dependencies = { 'nvim-treesitter/nvim-treesitter', 'echasnovski/mini.icons' }, -- if you use standalone mini plugins
-	dependencies = { "nvim-treesitter/nvim-treesitter", "nvim-tree/nvim-web-devicons" }, -- if you prefer nvim-web-devicons
+	dependencies = { "nvim-treesitter/nvim-treesitter", "nvim-tree/nvim-web-devicons" },
+	-- Hover floats set filetype=markdown; load on FileType so marks attach.
+	ft = { "markdown" },
 	cmd = { "RenderMarkdown" },
-	config = function()
-		require("render-markdown").setup({
-			enabled = true,
-		})
-	end,
+	opts = {
+		enabled = true,
+		-- LSP / qml_docs hover buffers are buftype=nofile.
+		overrides = {
+			buftype = {
+				nofile = {
+					render_modes = true,
+					debounce = 0,
+					sign = { enabled = false },
+					heading = {
+						-- Narrow float: keep headings simple.
+						position = "inline",
+						width = "block",
+						border = false,
+						backgrounds = {},
+					},
+				},
+			},
+		},
+	},
 }
