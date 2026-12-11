@@ -176,48 +176,28 @@ local function qml_root(bufnr, on_dir)
 	on_dir(dir)
 end
 
--- Quickshell's QML plugins are statically linked into the quickshell binary, so
--- qmlls cannot load them to check that the types are creatable. Upstream
--- documents this ("PanelWindow in particular cannot be resolved").
-local function drop_uncreatable(diagnostics)
-	return vim.tbl_filter(function(d)
-		return not (d.message or ""):find("[uncreatable-type]", 1, true)
-	end, diagnostics)
-end
-
--- Config-level handlers so the first publish is filtered too (on_attach is too late).
-local qmlls_handlers = {
-	["textDocument/publishDiagnostics"] = function(err, params, ctx)
-		params.diagnostics = drop_uncreatable(params.diagnostics)
-		vim.lsp.diagnostic.on_publish_diagnostics(err, params, ctx)
-	end,
-	["textDocument/diagnostic"] = function(err, result, ctx)
-		if result and result.kind == "full" then
-			result.items = drop_uncreatable(result.items)
-		end
-		vim.lsp.diagnostic.on_diagnostic(err, result, ctx)
-	end,
-}
-
 -- Qt's official QML language server. Type aware, so it reports unknown
 -- properties, wrong types and unresolved imports. This is the ts_ls of QML.
--- Hover reads qdoc from docDir (--doc-dir + .qmlls.ini). Local qml_docs
--- fallback covers Quickshell and anything qmlls still leaves empty.
+-- Hover: qmlls 6.12.1 returns empty contents even with --doc-dir pointing at
+-- installed qt6-doc .qch files. Local qml_docs fallback covers Qt and Quickshell.
+-- UncreatableType noise is off via .qmllint.ini at each shell root (not a handler).
 --
 -- Semantic tokens are off: after edits qmlls mis-tags comment ranges as
 -- type/property (priority 125), which two-tones comments and muddies PathLine.
 -- Tree-sitter qmljs highlighting is enough without them.
+local qmlls_bin = vim.fn.exepath("qmlls6")
+if qmlls_bin == "" then
+	qmlls_bin = "/usr/bin/qmlls6"
+end
+local qmlls_cmd = { qmlls_bin, "--no-cmake-calls" }
+if vim.fn.isdirectory("/usr/share/doc/qt6") == 1 then
+	qmlls_cmd[#qmlls_cmd + 1] = "--doc-dir"
+	qmlls_cmd[#qmlls_cmd + 1] = "/usr/share/doc/qt6"
+end
 local qmllsSettings = {
-	cmd = {
-		"/usr/bin/qmlls6",
-		"--no-cmake-calls",
-		"--doc-dir",
-		"/usr/share/doc/qt6",
-	},
+	cmd = qmlls_cmd,
 	filetypes = { "qml" },
 	root_dir = qml_root,
-	handlers = qmlls_handlers,
-	on_init = function() end,
 	on_attach = function(client)
 		-- Go server owns completion (Class + module detail, property insertText).
 		client.server_capabilities.completionProvider = nil
@@ -243,9 +223,12 @@ local qmlSettings = {
 			},
 		},
 	},
+	-- Config-level handlers so the first publish is muted too (on_attach is too late).
+	handlers = {
+		["textDocument/publishDiagnostics"] = function() end,
+		["textDocument/diagnostic"] = function() end,
+	},
 	on_attach = function(client, _)
-		client.handlers["textDocument/publishDiagnostics"] = function() end
-		client.handlers["textDocument/diagnostic"] = function() end
 		-- upstream Go race in handler/inlayhints.go: concurrent map read/write
 		client.server_capabilities.inlayHintProvider = false
 		client.server_capabilities.definitionProvider = false
@@ -392,8 +375,20 @@ vim.lsp.config("cssls", cssSettings)
 vim.lsp.config("ts_ls", tsSettings)
 vim.lsp.config("jsonls", jsonSettings)
 vim.lsp.config("markdown_oxide", markdownSettings)
-vim.lsp.config("qml-language-server", qmlSettings)
-vim.lsp.config("qmlls", qmllsSettings)
+if vim.fn.executable("qml-language-server") == 1 then
+	vim.lsp.config("qml-language-server", qmlSettings)
+else
+	servers = vim.tbl_filter(function(s)
+		return s ~= "qml-language-server"
+	end, servers)
+end
+if vim.fn.executable(qmlls_bin) == 1 then
+	vim.lsp.config("qmlls", qmllsSettings)
+else
+	servers = vim.tbl_filter(function(s)
+		return s ~= "qmlls"
+	end, servers)
+end
 vim.lsp.config("dartls", dartSettings)
 vim.lsp.config("astro", astroSettings)
 vim.lsp.config("eslint", eslintSettings)
@@ -403,6 +398,46 @@ vim.lsp.config("somesass_ls", somesassSettings)
 vim.lsp.config("sqlls", sqlSettings)
 vim.lsp.config("ghostty", ghosttySettings)
 vim.lsp.enable(servers)
+
+-- documentHighlight: Go QML server supports it; qmlls does not advertise it.
+local ref_ns = vim.api.nvim_create_namespace("qml_lsp_references")
+local function clear_refs(bufnr)
+	vim.api.nvim_buf_clear_namespace(bufnr, ref_ns, 0, -1)
+end
+local function highlight_refs(bufnr)
+	if not vim.api.nvim_buf_is_valid(bufnr) then
+		return
+	end
+	clear_refs(bufnr)
+	local clients = vim.lsp.get_clients({ bufnr = bufnr, method = "textDocument/documentHighlight" })
+	if #clients == 0 then
+		return
+	end
+	local params = vim.lsp.util.make_position_params(0, clients[1].offset_encoding)
+	for _, client in ipairs(clients) do
+		client:request("textDocument/documentHighlight", params, function(err, result)
+			if err or not result or not vim.api.nvim_buf_is_valid(bufnr) then
+				return
+			end
+			for _, ref in ipairs(result) do
+				local kind = ref.kind or vim.lsp.protocol.DocumentHighlightKind.Text
+				local hl = "LspReferenceText"
+				if kind == vim.lsp.protocol.DocumentHighlightKind.Read then
+					hl = "LspReferenceRead"
+				elseif kind == vim.lsp.protocol.DocumentHighlightKind.Write then
+					hl = "LspReferenceWrite"
+				end
+				local s = ref.range.start
+				local e = ref.range["end"]
+				vim.api.nvim_buf_set_extmark(bufnr, ref_ns, s.line, s.character, {
+					end_row = e.line,
+					end_col = e.character,
+					hl_group = hl,
+				})
+			end
+		end, bufnr)
+	end
+end
 
 vim.api.nvim_create_autocmd("LspAttach", {
 	callback = function(args)
@@ -417,6 +452,25 @@ vim.api.nvim_create_autocmd("LspAttach", {
 		vim.keymap.set("n", "gd", function()
 			Snacks.picker.lsp_definitions()
 		end, { buffer = args.buf, desc = "Go to Definition" })
+
+		if client:supports_method("textDocument/documentHighlight") then
+			local bufnr = args.buf
+			local group = vim.api.nvim_create_augroup("LspDocumentHighlight_" .. bufnr, { clear = true })
+			vim.api.nvim_create_autocmd("CursorHold", {
+				group = group,
+				buffer = bufnr,
+				callback = function()
+					highlight_refs(bufnr)
+				end,
+			})
+			vim.api.nvim_create_autocmd({ "CursorMoved", "InsertEnter", "BufLeave" }, {
+				group = group,
+				buffer = bufnr,
+				callback = function()
+					clear_refs(bufnr)
+				end,
+			})
+		end
 	end,
 })
 

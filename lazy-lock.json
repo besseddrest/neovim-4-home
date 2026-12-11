@@ -27,7 +27,7 @@
   "nvim-treesitter": { "branch": "main", "commit": "a7250f678e38943f12cd72c6d962ad564626c0aa" },
   "nvim-ts-autotag": { "branch": "main", "commit": "d7220b55e16ed3c04e88086256def5d282429493" },
   "nvim-web-devicons": { "branch": "master", "commit": "ff24e6b2dca4468aceb55418aa6938273dadb8eb" },
-  "opencode.nvim": { "branch": "main", "commit": "8a873f76027acd559ad645a83e510bd2d2b7c706" },
+  "opencode.nvim": { "branch": "main", "commit": "efae3850c75f500aafa71871b6bf4604c66a5098" },
   "plenary.nvim": { "branch": "master", "commit": "74b06c6c75e4eeb3108ec01852001636d85a932b" },
   "pr.nvim": { "branch": "main", "commit": "b62db73e5434c7abcec3f10b7e04f8a49a7fcbc2" },
   "render-markdown.nvim": { "branch": "main", "commit": "d0eec75532054052517b493f70d9e804fb40a35c" },

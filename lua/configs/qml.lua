@@ -119,8 +119,8 @@ local defaults = {
 -- module → type → { { name, type }, ... }
 local qmltypes_cache = {}
 
---- Pending import after a Class accept. Cleared once applied.
-M._pending_import = nil
+-- path → { mtime = number, props = { { type, name }, ... } }
+local workspace_props_cache = {}
 
 local function qml_import_roots()
 	local roots = {
@@ -532,9 +532,15 @@ end
 
 --- Boost by cursor context (enum-in-value, class-in-type, …), prefix match,
 --- and Quickshell module. Sets sortText for blink's secondary sort.
+--- Idempotent: stores the original offset once, recomputes from that base.
 --- @param context string|nil from M.completion_context; computed if nil
 function M.score_item(ctx, item, module, rel, context)
-	local offset = item.score_offset or 0
+	local base = item._qml_base_offset
+	if not base then
+		base = item.score_offset or 0
+		item._qml_base_offset = base
+	end
+	local offset = base
 	local prefix = M.typed_prefix(ctx):lower()
 	local label = (item.label or ""):lower()
 	context = context or M.completion_context(ctx.line, ctx.cursor[2])
@@ -606,6 +612,7 @@ function M.already_has_body(ctx)
 end
 
 --- Parse `required property <type> <name>` from a workspace component file.
+--- Cached per path + mtime so transform_items does not reread on every keystroke.
 function M.required_props(bufnr, rel_path)
 	if not rel_path or rel_path == "" then
 		return {}
@@ -614,6 +621,12 @@ function M.required_props(bufnr, rel_path)
 	if vim.fn.filereadable(path) == 0 then
 		return {}
 	end
+	local stat = vim.uv.fs_stat(path)
+	local mtime = stat and (stat.mtime.sec * 1e9 + stat.mtime.nsec) or 0
+	local cached = workspace_props_cache[path]
+	if cached and cached.mtime == mtime then
+		return cached.props
+	end
 	local props = {}
 	for _, line in ipairs(vim.fn.readfile(path)) do
 		local typ, name = line:match("^%s*required%s+property%s+([%w%.]+)%s+([%w_]+)")
@@ -621,6 +634,7 @@ function M.required_props(bufnr, rel_path)
 			props[#props + 1] = { type = typ, name = name }
 		end
 	end
+	workspace_props_cache[path] = { mtime = mtime, props = props }
 	return props
 end
 
@@ -691,6 +705,9 @@ function M.apply_import(bufnr, module, rel_path)
 		row = 0
 	end
 
+	-- Join to the previous undo block so one `u` undoes type + import together.
+	-- pcall: undojoin fails with E790 when there is no previous change.
+	pcall(vim.cmd, "undojoin")
 	vim.api.nvim_buf_set_lines(bufnr, row, row, false, { line })
 	return true, 1
 end

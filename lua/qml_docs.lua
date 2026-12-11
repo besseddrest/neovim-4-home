@@ -1,5 +1,6 @@
 -- Local QML type docs fallback when LSP hover is empty/stub.
--- Qt: scripts/qch2md.py from local qt6-doc .qch (qmlls Help plugin missing on Arch).
+-- Qt: scripts/qch2md.py from installed qt6-doc .qch. qmlls 6.12.1 returns empty
+-- hover even with a valid --doc-dir, so this fallback is required.
 -- Quickshell: scripts/qs2md.py mirror.
 -- On miss, auto-extracts a PascalCase type from .qch once, then shows it.
 -- Display style: "card" (LSP-like layout) or "raw" (full markdown). Toggle with
