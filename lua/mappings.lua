@@ -28,8 +28,8 @@ map("n", "<Up>", move_zz("<Up>"), { desc = "Navigate Up" })
 map("n", "<Down>", move_zz("<Down>"), { desc = "Navigate Down" })
 map("n", "k", move_zz("k"), { desc = "Navigate Up" })
 map("n", "j", move_zz("j"), { desc = "Navigate Down" })
-map("n", "<C-u>", move_zz("<C-u>"), { desc = "Jump Up" })
-map("n", "<C-d>", move_zz("<C-d>"), { desc = "Jump Down" })
+-- map("n", "<C-u>", move_zz("<C-u>"), { desc = "Jump Up" })
+-- map("n", "<C-d>", move_zz("<C-d>"), { desc = "Jump Down" })
 
 -- (n)o (h)ighlight
 map("n", "<leader>nh", "<CMD>noh<CR>", { desc = "Hide Search Matches" })

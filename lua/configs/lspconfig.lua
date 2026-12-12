@@ -399,46 +399,6 @@ vim.lsp.config("sqlls", sqlSettings)
 vim.lsp.config("ghostty", ghosttySettings)
 vim.lsp.enable(servers)
 
--- documentHighlight: Go QML server supports it; qmlls does not advertise it.
-local ref_ns = vim.api.nvim_create_namespace("qml_lsp_references")
-local function clear_refs(bufnr)
-	vim.api.nvim_buf_clear_namespace(bufnr, ref_ns, 0, -1)
-end
-local function highlight_refs(bufnr)
-	if not vim.api.nvim_buf_is_valid(bufnr) then
-		return
-	end
-	clear_refs(bufnr)
-	local clients = vim.lsp.get_clients({ bufnr = bufnr, method = "textDocument/documentHighlight" })
-	if #clients == 0 then
-		return
-	end
-	local params = vim.lsp.util.make_position_params(0, clients[1].offset_encoding)
-	for _, client in ipairs(clients) do
-		client:request("textDocument/documentHighlight", params, function(err, result)
-			if err or not result or not vim.api.nvim_buf_is_valid(bufnr) then
-				return
-			end
-			for _, ref in ipairs(result) do
-				local kind = ref.kind or vim.lsp.protocol.DocumentHighlightKind.Text
-				local hl = "LspReferenceText"
-				if kind == vim.lsp.protocol.DocumentHighlightKind.Read then
-					hl = "LspReferenceRead"
-				elseif kind == vim.lsp.protocol.DocumentHighlightKind.Write then
-					hl = "LspReferenceWrite"
-				end
-				local s = ref.range.start
-				local e = ref.range["end"]
-				vim.api.nvim_buf_set_extmark(bufnr, ref_ns, s.line, s.character, {
-					end_row = e.line,
-					end_col = e.character,
-					hl_group = hl,
-				})
-			end
-		end, bufnr)
-	end
-end
-
 vim.api.nvim_create_autocmd("LspAttach", {
 	callback = function(args)
 		local client = vim.lsp.get_client_by_id(args.data.client_id)
@@ -453,22 +413,19 @@ vim.api.nvim_create_autocmd("LspAttach", {
 			Snacks.picker.lsp_definitions()
 		end, { buffer = args.buf, desc = "Go to Definition" })
 
+		-- Stock documentHighlight (Go QML server supports it; qmlls does not).
 		if client:supports_method("textDocument/documentHighlight") then
 			local bufnr = args.buf
 			local group = vim.api.nvim_create_augroup("LspDocumentHighlight_" .. bufnr, { clear = true })
-			vim.api.nvim_create_autocmd("CursorHold", {
+			vim.api.nvim_create_autocmd({ "CursorHold", "CursorHoldI" }, {
 				group = group,
 				buffer = bufnr,
-				callback = function()
-					highlight_refs(bufnr)
-				end,
+				callback = vim.lsp.buf.document_highlight,
 			})
 			vim.api.nvim_create_autocmd({ "CursorMoved", "InsertEnter", "BufLeave" }, {
 				group = group,
 				buffer = bufnr,
-				callback = function()
-					clear_refs(bufnr)
-				end,
+				callback = vim.lsp.buf.clear_references,
 			})
 		end
 	end,
