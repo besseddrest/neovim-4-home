@@ -123,6 +123,7 @@ return {
 			pattern = { "opencode", "opencode_output" },
 			callback = function()
 				slot.claim("opencode")
+				vim.bo.textwidth = 0
 			end,
 		})
 	end,
